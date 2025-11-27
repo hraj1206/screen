@@ -1,0 +1,52 @@
+# Python
+__pycache__/
+*.pyc
+*.pyo
+*.pyd
+*.sqlite3
+
+# Virtual environment
+venv/
+env/
+.venv/
+
+# Flask session / cache
+instance/
+*.db
+*.sqlite
+
+# IDE
+.vscode/
+.idea/
+
+# Byte-compiled / cache
+*.log
+*.pot
+*.pyc
+*.py[cod]
+*$py.class
+
+# System files
+Thumbs.db
+.DS_Store
+
+# Build
+build/
+dist/
+*.egg-info/
+
+# Private Keys / Tokens (VERY IMPORTANT)
+*.pem
+*.key
+*.env
+
+# Screen capture project stuff
+screenshots/
+captures/
+*.jpg
+*.png
+*.jpeg
+
+# Flask remote desktop temp files
+temp/
+cache/

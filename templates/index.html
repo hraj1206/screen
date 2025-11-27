@@ -1,0 +1,184 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>LAN Screen Share + Remote Control (debug)</title>
+  <style>
+    body { font-family: Arial, Helvetica, sans-serif; background:#111; color:#eee; text-align:center; padding:12px;}
+    .container { max-width:1100px; margin:12px auto; }
+    #stream { max-width:100%; border-radius:6px; box-shadow:0 6px 24px rgba(0,0,0,0.6); cursor:crosshair; }
+    .controls { margin:10px 0; }
+    .small { font-size:0.9rem; color:#bbb }
+    pre { text-align:left; background:#000; color:#0f0; padding:8px; border-radius:6px; max-height:200px; overflow:auto; }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <h1>LAN Screen Share + Remote Control — Debug Client</h1>
+    <p class="small">This client uses a fixed token (no need for ?token= in the URL).</p>
+
+    <div class="controls">
+      <label for="fps">FPS:</label>
+      <input id="fps" type="number" value="8" min="1" max="30">
+      <label for="scale">Scale:</label>
+      <input id="scale" type="number" value="0.6" min="0.2" max="1.0" step="0.1">
+      <label for="quality">Quality:</label>
+      <input id="quality" type="number" value="60" min="10" max="95">
+      <button id="apply">Apply</button>
+    </div>
+
+    <div>
+      <img id="stream" src="" alt="screen stream will appear here" draggable="false">
+    </div>
+
+    <div style="margin-top:10px">
+      <div class="small">Socket: <span id="socketState">disconnected</span></div>
+      <div class="small">Debug console output (client):</div>
+      <pre id="dbg"></pre>
+    </div>
+
+    <div style="margin-top:8px">
+      <button id="openSnapshot">Open /snapshot</button>
+      <button id="sendTest">Send Test Events</button>
+    </div>
+  </div>
+
+  <script src="https://cdn.socket.io/4.5.4/socket.io.min.js"></script>
+
+  <script>
+  (function(){
+    const dbgEl = document.getElementById('dbg');
+    function log(...args){
+      console.log(...args);
+      dbgEl.textContent += args.map(a=> (typeof a==='object'? JSON.stringify(a): String(a)) ).join(' ') + "\n";
+      dbgEl.scrollTop = dbgEl.scrollHeight;
+    }
+
+    const token = "{{ token }}";
+
+    const img = document.getElementById('stream');
+    function setStreamSrc(){
+      const fps = document.getElementById('fps').value;
+      const scale = document.getElementById('scale').value;
+      const quality = document.getElementById('quality').value;
+      img.src = `/video_feed?token=${encodeURIComponent(token)}&fps=${fps}&scale=${scale}&quality=${quality}`;
+      log('Stream src set ->', img.src);
+    }
+    document.getElementById('apply').onclick = setStreamSrc;
+    setStreamSrc();
+
+    let socket = null;
+    try {
+      const socketPath = `/?token=${encodeURIComponent(token)}`;
+      log('Connecting socket to', socketPath);
+      socket = io(socketPath);
+      window._socket = socket;
+    } catch(e){
+      log('Socket.IO failed to initialize:', e);
+    }
+
+    if(socket){
+      socket.on('connect', ()=> {
+        log('Socket connected id=' + socket.id);
+        document.getElementById('socketState').textContent = 'connected';
+      });
+      socket.on('disconnect', ()=> {
+        log('Socket disconnected');
+        document.getElementById('socketState').textContent = 'disconnected';
+      });
+      socket.on('connect_error', (err)=> {
+        log('Socket connect_error', err);
+      });
+    } else {
+      log('Socket object is null - check Socket.IO script loaded');
+    }
+
+    function getNormCoords(e){
+      const rect = img.getBoundingClientRect();
+      const clientX = e.clientX !== undefined ? e.clientX : (e.touches && e.touches[0].clientX);
+      const clientY = e.clientY !== undefined ? e.clientY : (e.touches && e.touches[0].clientY);
+      const x = (clientX - rect.left) / rect.width;
+      const y = (clientY - rect.top) / rect.height;
+      return { x: Math.max(0,Math.min(1,x)), y: Math.max(0,Math.min(1,y)) };
+    }
+
+    function emitEvent(name, data){
+      if(!socket || !socket.connected){
+        log('Cannot emit', name, '- socket not connected');
+        return;
+      }
+      log('emit', name, data);
+      socket.emit(name, data);
+    }
+
+    let last = 0;
+    img.addEventListener('mousemove', (e)=>{
+      const now = Date.now();
+      if(now - last < 16) return;
+      last = now;
+      const p = getNormCoords(e);
+      emitEvent('mouse_move', p);
+    });
+    img.addEventListener('click', ()=> emitEvent('click', {button:'left'}) );
+    img.addEventListener('mousedown', ()=> emitEvent('mouse_down', {button:'left'}) );
+    window.addEventListener('mouseup', ()=> emitEvent('mouse_up', {button:'left'}) );
+    img.addEventListener('wheel', (e)=> { e.preventDefault(); emitEvent('scroll', {dx:0, dy: Math.sign(e.deltaY)*-120}); }, {passive:false});
+
+    // enable focus for keyboard capture
+    img.tabIndex = 0;
+    img.addEventListener('click', ()=> { img.focus(); log('Image focused; keyboard capture enabled'); });
+
+    // ---- CLIENT-SIDE FIX: only send type_text for printable chars ----
+    window.addEventListener('keydown', (e)=>{
+      if(document.activeElement !== img) return;
+      e.preventDefault();
+
+      const keyRaw = e.key;
+      // normalize some special names
+      const normalize = k => (k === ' ' ? 'space' : (k === 'Escape' ? 'esc' : (k ? k.toLowerCase() : k)));
+
+      const isPrintable = keyRaw && keyRaw.length === 1;
+
+      if(isPrintable){
+        // send single type_text for printable characters (includes uppercase when Shift held)
+        emitEvent('type_text', { text: keyRaw });
+      } else {
+        const key = normalize(keyRaw);
+        emitEvent('key_down', { key });
+      }
+    });
+
+    window.addEventListener('keyup', (e)=>{
+      if(document.activeElement !== img) return;
+      e.preventDefault();
+
+      const keyRaw = e.key;
+      const isPrintable = keyRaw && keyRaw.length === 1;
+      if(!isPrintable){
+        const key = (keyRaw === ' ' ? 'space' : (keyRaw === 'Escape' ? 'esc' : (keyRaw ? keyRaw.toLowerCase() : keyRaw)));
+        emitEvent('key_up', { key });
+      }
+    });
+
+    window.debug = {
+      socket: () => socket,
+      sendTest: () => {
+        log('debug.sendTest called');
+        emitEvent('mouse_move', {x:0.5, y:0.5});
+        emitEvent('click', {button:'left'});
+      },
+      openSnapshot: () => {
+        const url = `/snapshot?token=${encodeURIComponent(token)}&t=${Date.now()}`;
+        window.open(url, '_blank');
+      }
+    };
+
+    document.getElementById('openSnapshot').onclick = ()=> window.debug.openSnapshot();
+    document.getElementById('sendTest').onclick = ()=> window.debug.sendTest();
+
+    log('Client script initialized. Token present?', token ? 'yes':'no');
+  })();
+  </script>
+</body>
+</html>
